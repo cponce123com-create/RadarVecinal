@@ -7,7 +7,7 @@ data class EmergencyNumber(
     val name: String,
     val detail: String,
     val number: String,
-    @DrawableRes val icon: Int,
+    @param:DrawableRes val icon: Int,
 )
 
 /** https://www.gob.pe/institucion/munisanramon/contacto-y-numeros-de-emergencias */

@@ -7,7 +7,7 @@ import pe.miradar.vecinal.R
 /** Categorías que solo ve la autoridad del distrito y nunca salen en el mapa. */
 val RESERVED_CATEGORIES = setOf("drug_point", "prostitution", "bar_trouble", "informal_commerce")
 
-enum class ReportGroup(val label: String, @DrawableRes val icon: Int) {
+enum class ReportGroup(val label: String, @param:DrawableRes val icon: Int) {
     SERVICES("Agua, luz y basura", R.drawable.ic_droplets),
     NOISE("Bulla", R.drawable.ic_volume_2),
     SAFETY("Seguridad", R.drawable.ic_shield_alert),
@@ -85,7 +85,7 @@ fun searchTemplates(query: String): List<ReportTemplate> {
 private fun String.plain(): String =
     Normalizer.normalize(lowercase(), Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "")
 
-data class CategoryStyle(val label: String, @DrawableRes val icon: Int, val color: Long)
+data class CategoryStyle(val label: String, @param:DrawableRes val icon: Int, val color: Long)
 
 private val CATEGORY_STYLES = mapOf(
     "robbery" to CategoryStyle("Robo", R.drawable.ic_shield_alert, 0xFFD32029),
@@ -115,7 +115,7 @@ fun categoryStyle(category: String): CategoryStyle = CATEGORY_STYLES[category] ?
 enum class PanicType(
     val key: String,
     val label: String,
-    @DrawableRes val icon: Int,
+    @param:DrawableRes val icon: Int,
     val defaultRadiusM: Int,
 ) {
     ROBBERY("robbery", "Robo", R.drawable.ic_shield_alert, 2000),

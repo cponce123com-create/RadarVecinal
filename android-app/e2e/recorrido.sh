@@ -6,10 +6,10 @@ cd "$(dirname "$0")/.."
 
 PAQUETE=pe.miradar.vecinal
 REPO="$(cd .. && pwd)"
+FIN="$(mktemp -u)"
 
 encender_servidor() {
-  (cd "$REPO" && exec node artifacts/api-server/dist/index.mjs >>/tmp/servidor.log 2>&1) &
-  SERVIDOR=$!
+  (cd "$REPO" && exec node artifacts/api-server/dist/index.mjs) >>/tmp/servidor.log 2>&1 &
 }
 
 esperar_servidor() {
@@ -23,7 +23,7 @@ esperar_servidor() {
 
 # am instrument termina en 0 aunque falle la prueba: hay que leer su salida.
 probar() {
-  adb shell am instrument -w -e class "$PAQUETE.$1" \
+  timeout 600 adb shell am instrument -w -e class "$PAQUETE.$1" \
     "$PAQUETE.test/androidx.test.runner.AndroidJUnitRunner" | tee /tmp/prueba.txt
   grep -q "^OK (" /tmp/prueba.txt
 }
@@ -37,7 +37,10 @@ mostrar_capturas() {
 
 al_terminar() {
   local codigo=$?
-  kill "$SERVIDOR" 2>/dev/null || true
+  # Lo que siga vivo mantiene abierta la salida y GitHub nunca da por terminado
+  # el paso.
+  touch "$FIN"
+  pkill -f api-server/dist/index.mjs || true
   mostrar_capturas || true
   if [ $codigo -ne 0 ]; then
     adb logcat -d -t 400 '*:E' | tail -120 || true
@@ -53,12 +56,15 @@ adb shell settings put secure location_mode 3
 adb emu geo fix -75.3560 -11.1223
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-(while sleep 2; do adb emu geo fix -75.3560 -11.1223 >/dev/null 2>&1 || true; done) &
+(until [ -e "$FIN" ]; do
+  adb emu geo fix -75.3560 -11.1223 || true
+  sleep 2
+done) >/dev/null 2>&1 &
 
 probar NeighborJourneyTest
 
-kill "$SERVIDOR"
-(sleep 45; encender_servidor; wait) &
+pkill -f api-server/dist/index.mjs
+(sleep 45; encender_servidor) >/dev/null 2>&1 &
 probar PanicWithoutServerTest
 
 echo "── Lo que quedó en el servidor ──"

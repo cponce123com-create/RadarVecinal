@@ -1,54 +1,49 @@
-# Push en Android — configurar Firebase (una sola vez)
+# Avisos en la app Android — configurar Firebase (una sola vez, gratis)
 
-Para que las notificaciones push funcionen en el APK (alertas de pánico y avisos
-de "servicios en vivo" con la app cerrada) hace falta Firebase. El código ya
-está listo; solo falta esta configuración de tu cuenta.
+Sin esto la app funciona (mapa, reportes, botón de pánico), pero los teléfonos
+no suenan con la app cerrada. El código ya está listo; faltan dos datos de tu
+cuenta de Firebase.
 
-## 1. Crear el proyecto Firebase y la app Android
+## 1. Crear el proyecto y la app
 
 1. Entra a <https://console.firebase.google.com> → **Agregar proyecto**.
 2. Dentro del proyecto → **Agregar app** → **Android**.
-3. **Nombre del paquete (obligatorio, exacto):** `pe.miradar.vecinal`
-   (es el `appId` de `capacitor.config.ts`).
-4. Descarga el archivo **`google-services.json`** que te da Firebase.
+3. **Nombre del paquete (exacto):** `pe.miradar.vecinal`
+4. Descarga el archivo **`google-services.json`**. Los demás pasos de esa
+   pantalla se pueden saltar.
 
-## 2. Guardar el archivo como secreto de GitHub
+## 2. Dárselo a la app (GitHub)
 
-No subas `google-services.json` al repo. En su lugar:
+No subas el archivo al repositorio. En GitHub → repositorio → **Settings →
+Secrets and variables → Actions → New repository secret**:
 
-1. Abre el contenido del `google-services.json` (es un JSON).
-2. GitHub → repo → **Settings → Secrets and variables → Actions → New repository secret**.
-3. Nombre: **`GOOGLE_SERVICES_JSON`**
-   Valor: **pega el contenido completo del JSON** (tal cual, con sus llaves).
-4. Guardar.
+- Nombre: **`GOOGLE_SERVICES_JSON`**
+- Valor: el contenido completo del archivo.
 
-El workflow del APK (`.github/workflows/android.yml`) detecta ese secreto y, al
-compilar, escribe el archivo y aplica el plugin de Google Services. Si el
-secreto no está, el APK igual se compila pero sin push.
+## 3. Darle permiso de envío al servidor (Render)
 
-## 3. Configurar el servidor (envío de push)
+En Firebase: **Configuración del proyecto → Cuentas de servicio → Generar nueva
+clave privada**. En Render, agrega la variable de entorno:
 
-En **Render** (backend), agrega la variable de entorno:
+- **`FCM_SERVICE_ACCOUNT`** = el contenido completo de ese otro archivo.
 
-- **`FCM_SERVICE_ACCOUNT`** = el JSON de la **cuenta de servicio** de Firebase.
-  Se obtiene en: Firebase Console → **Configuración del proyecto → Cuentas de
-  servicio → Generar nueva clave privada** (descarga un JSON; pega su contenido
-  como valor de la variable).
+Es una clave privada: no la compartas ni la subas a GitHub.
 
 ## 4. Compilar y probar
 
-1. GitHub → **Actions → 📱 Build Android APK → Run workflow** → rama
-   `claude/production-readiness-audit-3pgip6` (o `main` si ya se mergeó).
-2. Descarga el APK del artefacto, instálalo en el teléfono.
-3. En **Ajustes → Avisos por voz**: activa, marca tu casa. Acepta el permiso de
-   notificaciones.
-4. Prueba: con la app cerrada, que otro teléfono transmita el recolector cerca de
-   tu casa → debe llegar la notificación.
+1. GitHub → **Actions → 📱 Build Android APK → Run workflow** → elige la rama.
+2. Descarga **radar-vecinal-apk**, descomprímelo e instala `radar-vecinal.apk`.
+3. Necesitas **dos teléfonos** a menos de 1 km. En ambos abre la app, acepta la
+   ubicación y las notificaciones.
+4. En uno, inicia sesión y manda una alerta de prueba (avisa antes a serenazgo).
+   En el otro, con la app cerrada, debe sonar.
 
-## Notas
+## Cómo funciona
 
-- El push muestra **texto + sonido** ("La tamalera está cerca de tu casa"). El
-  audio grabado (tu voz) suena con la **app abierta**; reproducirlo como sonido
-  de la notificación en segundo plano queda para una fase nativa posterior.
-- Canales de notificación Android (`panic-alerts`, `live-services`) ya se crean
-  solos al registrar el push.
+- El mapa está dividido en zonas de ~1.1 km. El teléfono se suscribe solo a la
+  zona donde se abrió la app por última vez y, si el vecino la guarda, a la de
+  su casa. **El servidor no recibe ni guarda esa ubicación.**
+- El servidor avisa a las zonas que toca el radio (1 o 2 km) y cada teléfono
+  mide su distancia exacta antes de sonar.
+- Límite: si el vecino se muda de zona sin abrir la app, sigue recibiendo los
+  avisos de la anterior.

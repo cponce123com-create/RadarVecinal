@@ -23,6 +23,7 @@ import pe.miradar.vecinal.data.Registration
 import pe.miradar.vecinal.data.Report
 import pe.miradar.vecinal.data.ReportDraft
 import pe.miradar.vecinal.data.SendResult
+import pe.miradar.vecinal.panic.PanicState
 
 data class Neighborhood(
     val here: GeoPoint? = null,
@@ -45,6 +46,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _neighborhood = MutableStateFlow(Neighborhood())
     val neighborhood: StateFlow<Neighborhood> = _neighborhood.asStateFlow()
+
+    init {
+        // Quien envía una alerta debe verla enseguida en el mapa y en los avisos.
+        viewModelScope.launch { panic.collect { if (it is PanicState.Sent) refresh() } }
+    }
 
     /** Al abrir la app: despertar el servidor, ubicarse y cargar lo cercano. */
     suspend fun arrive() {

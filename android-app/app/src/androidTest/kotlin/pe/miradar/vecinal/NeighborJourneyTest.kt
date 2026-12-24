@@ -63,7 +63,7 @@ class NeighborJourneyTest {
         app.shoot("8-panico")
         app.tap("Robo")
         app.waitFor("Cancelar")
-        app.shoot("9-cuenta-atras", settleMs = 0)
+        app.shoot("9-cuenta-atras", settleMs = 700)
         app.waitFor("Alerta registrada", seconds = 40)
         app.shoot("10-alerta-registrada")
         app.onNodeWithContentDescription("Volver").assertDoesNotExist()

@@ -30,7 +30,8 @@ data class User(
     val publicName: String
         get() = alias?.takeIf { it.isNotBlank() }
             ?: vecinoId?.let { "Vecino $it" }
-            ?: "Vecino"
+            // El servidor le asigna el número con su primer reporte.
+            ?: "Vecino y un número"
 }
 
 @Serializable

@@ -152,7 +152,7 @@ fun RadarMap(
     AndroidView({ view }, modifier)
 }
 
-private const val LIGHT_STYLE = "https://tiles.openfreemap.org/styles/positron"
+private const val LIGHT_STYLE = "https://tiles.openfreemap.org/styles/liberty"
 private const val DARK_STYLE = "https://tiles.openfreemap.org/styles/dark"
 private const val NORMAL = "reportes"
 private const val URGENT = "alertas"

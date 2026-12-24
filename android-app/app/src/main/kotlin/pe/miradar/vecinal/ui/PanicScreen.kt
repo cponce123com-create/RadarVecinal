@@ -1,11 +1,13 @@
 package pe.miradar.vecinal.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -26,12 +28,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,6 +51,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import pe.miradar.vecinal.MainViewModel
 import pe.miradar.vecinal.R
@@ -66,6 +69,7 @@ fun PanicScreen(viewModel: MainViewModel, onClose: () -> Unit) {
     val session by viewModel.session.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) { viewModel.wakeServer() }
+    LightSystemIcons()
 
     val close = {
         viewModel.cancelPanic()
@@ -86,6 +90,18 @@ fun PanicScreen(viewModel: MainViewModel, onClose: () -> Unit) {
                 is PanicState.Failed -> Failed(current, viewModel, close)
             }
         }
+    }
+}
+
+/** La hora y la batería en blanco mientras esta pantalla oscura está visible. */
+@Composable
+private fun LightSystemIcons() {
+    val window = LocalActivity.current?.window ?: return
+    DisposableEffect(window) {
+        val bars = WindowCompat.getInsetsController(window, window.decorView)
+        val before = bars.isAppearanceLightStatusBars
+        bars.isAppearanceLightStatusBars = false
+        onDispose { bars.isAppearanceLightStatusBars = before }
     }
 }
 
@@ -185,9 +201,7 @@ private fun Sending(state: PanicState.Sending, viewModel: MainViewModel, onCance
         )
         CallButtons(viewModel, state.type, state.place)
     }
-    OutlinedButton(onCancel, Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-        Text("Cancelar el envío", color = LocalContentColor.current)
-    }
+    QuietButton("Cancelar el envío", onCancel)
 }
 
 @Composable
@@ -213,9 +227,7 @@ private fun Sent(state: PanicState.Sent, viewModel: MainViewModel, hasAccount: B
         fontWeight = FontWeight.SemiBold,
     )
     CallButtons(viewModel, state.type, state.place)
-    OutlinedButton(onClose, Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-        Text("Cerrar", color = LocalContentColor.current)
-    }
+    QuietButton("Cerrar", onClose)
 }
 
 @Composable
@@ -223,12 +235,8 @@ private fun Failed(state: PanicState.Failed, viewModel: MainViewModel, onClose: 
     Headline("La alerta NO se envió")
     Text(state.reason, style = MaterialTheme.typography.bodyLarge)
     CallButtons(viewModel, state.type, state.place)
-    OutlinedButton(viewModel::cancelPanic, Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-        Text("Intentar de nuevo", color = LocalContentColor.current)
-    }
-    OutlinedButton(onClose, Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-        Text("Cerrar", color = LocalContentColor.current)
-    }
+    QuietButton("Intentar de nuevo", viewModel::cancelPanic)
+    QuietButton("Cerrar", onClose)
 }
 
 /** Respaldo que no depende de internet ni del servidor. */
@@ -257,6 +265,14 @@ private fun CallButtons(viewModel: MainViewModel, type: PanicType?, place: GeoPo
 @Composable
 private fun WhiteButton(text: String, icon: Int, onClick: () -> Unit) =
     BigButton(text, onClick, icon = icon, colors = ButtonDefaults.buttonColors(Color.White, Ink))
+
+@Composable
+private fun QuietButton(text: String, onClick: () -> Unit) = OutlinedButton(
+    onClick,
+    Modifier.fillMaxWidth().heightIn(min = 52.dp),
+    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.6f)),
+    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+) { Text(text, style = MaterialTheme.typography.titleMedium) }
 
 @Composable
 private fun Headline(text: String) = Text(

@@ -384,29 +384,25 @@ erDiagram
 
 ## 📱 App Móvil (Android)
 
-La app nativa de Android está construida con **Capacitor 7** y se distribuye como APK.
+App nativa en Kotlin y Jetpack Compose, en [`android-app/`](android-app/). Usa
+esta misma API. El mapa es de OpenFreeMap: gratuito y sin clave.
 
 ```bash
-# Generar APK de debug
-cd android
-./gradlew assembleDebug
+cd android-app
+./gradlew assembleRelease      # APK en app/build/outputs/apk/release/
+./gradlew testDebugUnitTest    # pruebas
 
-# Generar APK de release (requiere keystore)
-./gradlew assembleRelease
+# Contra un servidor local, desde el emulador:
+./gradlew assembleDebug -PapiUrl=http://10.0.2.2:3000
 ```
 
-> ⚠️ Para distribuir fuera de debug, genera un keystore:
->
-> ```bash
-> keytool -genkey -v -keystore release.keystore -alias radarvecinal
->   -keyalg RSA -keysize 2048 -validity 10000
-> ```
+GitHub Actions (**📱 Build Android APK**) la compila y hace el recorrido de un
+vecino en un teléfono virtual contra este servidor (`android-app/e2e/`).
 
-La app recibe **notificaciones push nativas** a través de Firebase Cloud Messaging para:
+Para que reciba avisos cerrada: [`ANDROID_PUSH_SETUP.md`](ANDROID_PUSH_SETUP.md).
 
-- 🚨 Alertas de pánico en tu distrito
-- 📋 Mensajes de la municipalidad
-- ✅ Actualizaciones de estado de tus reportes
+> ⚠️ `piloto.keystore` es una firma de prueba y es pública. Antes de publicar en
+> Google Play hay que crear otra y guardarla como secreto.
 
 ---
 

@@ -30,6 +30,12 @@ describe("zonas de las alertas de pánico", () => {
     },
   );
 
+  // La app Android comprueba estos mismos valores en PanicZonesTest.kt.
+  it("calcula la misma zona que la app Android", () => {
+    expect(zoneTopic(-11.1223, -75.356)).toBe("panico-7887-10464");
+    expect(zoneTopic(-12.0433, -76.9719)).toBe("panico-7795-10302");
+  });
+
   it("no despierta teléfonos que están lejos", () => {
     const topics = zoneTopicsWithin(PLAZA.lat, PLAZA.lng, 1000);
     const farAway = pointAt(4000, 45);

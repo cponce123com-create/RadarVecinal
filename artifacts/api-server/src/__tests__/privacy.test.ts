@@ -283,6 +283,46 @@ describe.skipIf(!process.env.DATABASE_URL)("Anonimato", () => {
     expect(push.sendPanicAlertPush).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["", 401],
+    ["neighbor", 403],
+    ["foreignAdmin", 403],
+    ["admin", 201],
+  ])(
+    "teléfonos del distrito: '%s' recibe %i al agregar uno",
+    async (role, status) => {
+      await request(app)
+        .post("/api/district-resources")
+        .set(role ? as(role) : {})
+        .send({ districtId, type: "police", name: "Serenazgo", phone: "999" })
+        .expect(status);
+    },
+  );
+
+  it("guarda el teléfono que se da al registrarse", async () => {
+    const { db } = await import("@workspace/db");
+    const { usersTable } = await import("@workspace/db/schema");
+    const { eq } = await import("drizzle-orm");
+    const email = `${tag}_phone@t.pe`;
+    await request(app)
+      .post("/api/auth/register")
+      .send({
+        name: "Con Teléfono",
+        email,
+        password: "Prueba123x",
+        sector: "Centro",
+        district: "PRIV a",
+        phone: "987654321",
+        privacyConsent: true,
+      })
+      .expect(201);
+    const [user] = await db
+      .select()
+      .from(usersTable)
+      .where(eq(usersTable.email, email));
+    expect(user.phone).toBe("987654321");
+  });
+
   it("mirar las alertas no gasta el cupo para enviar una", async () => {
     for (let i = 0; i < 6; i++) {
       await request(app)

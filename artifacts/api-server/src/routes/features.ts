@@ -6,7 +6,8 @@ import { z } from "zod";
 import { db } from "@workspace/db";
 import { districtResourcesTable } from "@workspace/db/schema";
 import { eq, and } from "drizzle-orm";
-import { getDistrictId } from "./tenant";
+import { requireAuth, requireAdmin } from "./auth";
+import { checkTenant, getDistrictId } from "./tenant";
 import { MemoryCache } from "../lib/memoryCache";
 
 const router: IRouter = Router();
@@ -168,35 +169,45 @@ router.get("/district-resources", async (req, res) => {
 });
 
 // ── POST /district-resources — solo admin ──────────────────────────────────
-router.post("/district-resources", async (req, res) => {
-  const parsed = z
-    .object({
-      districtId: z.number().int(),
-      type: z.enum(["police", "fire", "hospital", "helpline", "other"]),
-      name: z.string().min(2).max(200),
-      phone: z.string().optional(),
-      address: z.string().optional(),
-      url: z.string().optional(),
-      description: z.string().optional().default(""),
-      sortOrder: z.number().int().optional().default(0),
-    })
-    .safeParse(req.body);
+router.post(
+  "/district-resources",
+  requireAuth,
+  requireAdmin,
+  async (req, res) => {
+    const parsed = z
+      .object({
+        districtId: z.number().int(),
+        type: z.enum(["police", "fire", "hospital", "helpline", "other"]),
+        name: z.string().min(2).max(200),
+        phone: z.string().optional(),
+        address: z.string().optional(),
+        url: z.string().optional(),
+        description: z.string().optional().default(""),
+        sortOrder: z.number().int().optional().default(0),
+      })
+      .safeParse(req.body);
 
-  if (!parsed.success)
-    return res
-      .status(400)
-      .json({ error: parsed.error.issues.map((i) => i.message).join("; ") });
+    if (!parsed.success)
+      return res
+        .status(400)
+        .json({ error: parsed.error.issues.map((i) => i.message).join("; ") });
 
-  try {
-    const [resource] = await db
-      .insert(districtResourcesTable)
-      .values(parsed.data)
-      .returning();
-    return res.status(201).json(resource);
-  } catch (err) {
-    req.log.error({ err }, "Failed to create resource");
-    return res.status(500).json({ error: "Error interno del servidor." });
-  }
-});
+    if (!checkTenant(req, parsed.data.districtId))
+      return res
+        .status(403)
+        .json({ error: "No puedes agregar recursos a otro distrito." });
+
+    try {
+      const [resource] = await db
+        .insert(districtResourcesTable)
+        .values(parsed.data)
+        .returning();
+      return res.status(201).json(resource);
+    } catch (err) {
+      req.log.error({ err }, "Failed to create resource");
+      return res.status(500).json({ error: "Error interno del servidor." });
+    }
+  },
+);
 
 export default router;

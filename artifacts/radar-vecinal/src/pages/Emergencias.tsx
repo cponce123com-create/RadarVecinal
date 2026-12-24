@@ -22,6 +22,8 @@ interface EmergencyContact {
   border: string;
   category: string;
   description: string;
+  /** Solo se muestra en este distrito; sin él, es un número nacional. */
+  districtSlug?: string;
 }
 
 const EMERGENCY_CONTACTS: EmergencyContact[] = [
@@ -55,15 +57,28 @@ const EMERGENCY_CONTACTS: EmergencyContact[] = [
     category: "salud",
     description: "Emergencias médicas, accidentes",
   },
+  // Fuente: https://www.gob.pe/institucion/munisanramon/contacto-y-numeros-de-emergencias
   {
-    name: "Serenazgo",
-    number: "0800-00-968",
+    name: "Serenazgo San Ramón",
+    number: "987577782",
     icon: ShieldAlert,
     color: "#f97316",
     bg: "rgba(249,115,22,0.10)",
     border: "rgba(249,115,22,0.25)",
     category: "seguridad",
-    description: "Seguridad ciudadana local",
+    description: "Seguridad ciudadana. También: 953436859",
+    districtSlug: "san-ramon",
+  },
+  {
+    name: "Comisaría San Ramón",
+    number: "957808341",
+    icon: Shield,
+    color: "#3b82f6",
+    bg: "rgba(59,130,246,0.10)",
+    border: "rgba(59,130,246,0.25)",
+    category: "seguridad",
+    description: "Policía del distrito. También: 064-331222",
+    districtSlug: "san-ramon",
   },
   {
     name: "Defensa Civil",
@@ -129,7 +144,7 @@ const cardVariants = {
 export default function Emergencias() {
   const [search, setSearch] = useState("");
   const [activeCategory, setActiveCategory] = useState("todos");
-  const { currentDistrict, province } = useDistrict();
+  const { currentDistrict, districtInfo, province } = useDistrict();
 
   const filtered = EMERGENCY_CONTACTS.filter((c) => {
     const matchesSearch =
@@ -138,7 +153,9 @@ export default function Emergencias() {
       c.description.toLowerCase().includes(search.toLowerCase());
     const matchesCategory =
       activeCategory === "todos" || c.category === activeCategory;
-    return matchesSearch && matchesCategory;
+    const matchesDistrict =
+      !c.districtSlug || c.districtSlug === districtInfo?.slug;
+    return matchesSearch && matchesCategory && matchesDistrict;
   });
 
   return (

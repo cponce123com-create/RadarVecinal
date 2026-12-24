@@ -211,8 +211,16 @@ router.post("/auth/register", async (req: Request, res: Response) => {
     return res.status(400).json({ error: msg });
   }
 
-  const { name, email, password, sector, district, dni, consentVersion } =
-    parsed.data;
+  const {
+    name,
+    email,
+    password,
+    sector,
+    district,
+    dni,
+    phone,
+    consentVersion,
+  } = parsed.data;
 
   try {
     const existing = await db
@@ -273,6 +281,8 @@ router.post("/auth/register", async (req: Request, res: Response) => {
         province: territory.province,
         department: territory.department,
         dni: dni ?? null,
+        // Serenazgo lo necesita para devolver la llamada en una alerta.
+        phone: phone ?? null,
         role: "user",
         isActive: true,
         reportsCount: 0,

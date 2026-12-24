@@ -202,7 +202,12 @@ export const panicAlertsTable = pgTable("panic_alerts", {
   latitude: real("latitude").notNull(),
   longitude: real("longitude").notNull(),
   address: text("address").notNull().default(""),
+  // Alias público. El nombre real se obtiene por `authorUserId`.
   authorName: text("author_name").notNull(),
+  // Migración 0037: null si la alerta la envió alguien sin cuenta.
+  authorUserId: integer("author_user_id").references(
+    (): AnyPgColumn => usersTable.id,
+  ),
   sector: text("sector").notNull(),
   isActive: boolean("is_active").notNull().default(true),
   // Migración 0023: ciclo de vida (estado, resolución, expiración, reporte enlazado).

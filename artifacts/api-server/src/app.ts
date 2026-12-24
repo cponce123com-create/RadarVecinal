@@ -148,12 +148,16 @@ function authAwareRateLimit(
   authMax: number,
   anonMax: number,
   message: string,
+  { onlyWrites = false } = {},
 ) {
   return rateLimit({
     windowMs,
     standardHeaders: true,
     legacyHeaders: false,
     message: { error: message },
+    // Leer el mapa o las alertas no debe gastar el cupo para ENVIAR una: sin
+    // esto, abrir la app dejaba sin botón de pánico a un vecino sin cuenta.
+    skip: (req) => onlyWrites && req.method !== "POST",
     keyGenerator: (req) => {
       const jwtUser = req.jwtUser;
       if (jwtUser?.sub) return `user_${jwtUser.sub}`;
@@ -178,6 +182,7 @@ const reportLimiter = authAwareRateLimit(
   30,
   5,
   "Límite de reportes alcanzado. Máximo 30 por minuto (autenticados) o 5 por minuto (anónimo).",
+  { onlyWrites: true },
 );
 
 const panicLimiter = authAwareRateLimit(
@@ -185,6 +190,7 @@ const panicLimiter = authAwareRateLimit(
   15,
   3,
   "Límite de alertas de pánico alcanzado. Máximo 15 por minuto (autenticados) o 3 por minuto (anónimo).",
+  { onlyWrites: true },
 );
 
 const sseLimiter = rateLimit({

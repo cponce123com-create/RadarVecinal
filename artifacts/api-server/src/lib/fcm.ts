@@ -9,14 +9,22 @@
  *   FCM_SERVICE_ACCOUNT → JSON string de la cuenta de servicio de Firebase
  *     (Firebase Console → Project Settings → Service Accounts → Generate key)
  */
+import { cert, getApps, initializeApp } from "firebase-admin/app";
+import {
+  getMessaging,
+  type Message,
+  type Messaging,
+} from "firebase-admin/messaging";
 import { logger } from "./logger";
+import { toConditions, zoneTopicsWithin, type PanicRadius } from "./panicZones";
 
-let fcmAvailable = false;
-let fcmWarnShown = false;
+let messaging: Messaging | null = null;
+let initFailed = false;
 
-function initFcm(): boolean {
-  if (fcmAvailable) return true;
-  if (fcmWarnShown) return false;
+// firebase-admin 14 retiró la API `admin.apps` / `admin.messaging()`: con ella
+// la inicialización fallaba siempre y no salía ninguna notificación.
+function getMessenger(): Messaging | null {
+  if (messaging || initFailed) return messaging;
 
   const raw = process.env.FCM_SERVICE_ACCOUNT;
   if (!raw) {
@@ -24,89 +32,103 @@ function initFcm(): boolean {
       "[FCM] FCM_SERVICE_ACCOUNT no configurada. Notificaciones push nativas desactivadas. " +
         "Las alertas de pánico solo llegarán por SSE (web).",
     );
-    fcmWarnShown = true;
-    return false;
+    initFailed = true;
+    return null;
   }
 
   try {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const admin = require("firebase-admin");
-    const serviceAccount = JSON.parse(raw);
-
-    if (admin.apps.length === 0) {
-      admin.initializeApp({
-        credential: admin.credential.cert(serviceAccount),
-      });
-    }
-
-    fcmAvailable = true;
+    const app =
+      getApps()[0] ?? initializeApp({ credential: cert(JSON.parse(raw)) });
+    messaging = getMessaging(app);
     logger.info("[FCM] Firebase Admin inicializado correctamente.");
-    return true;
   } catch (err) {
     logger.error({ err }, "[FCM] Error al inicializar Firebase Admin");
-    fcmWarnShown = true;
-    return false;
+    initFailed = true;
   }
+  return messaging;
+}
+
+const PANIC_LABELS: Record<string, string> = {
+  robbery: "🚨 Robo cerca de ti",
+  medical: "🏥 Emergencia médica cerca de ti",
+  fight: "⚔️ Pelea cerca de ti",
+  fire: "🔥 Incendio cerca de ti",
+  missing_person: "🔍 Persona extraviada cerca de ti",
+  other: "⚠️ Emergencia cerca de ti",
+};
+
+/** Si nadie lo recibió en 10 minutos, el aviso ya no sirve para actuar. */
+const PANIC_TTL_MS = 10 * 60 * 1000;
+
+interface PanicPush {
+  id: number;
+  type: string;
+  latitude: number;
+  longitude: number;
+  sector: string;
+  createdAt: Date;
 }
 
 /**
- * Envía una notificación push a todos los dispositivos suscritos al topic
- * del distrito. Best-effort: no lanza errores, solo los loggea.
+ * Mensajes para las zonas que toca el radio. Van solo con `data`: la app mide
+ * su distancia exacta y decide si muestra el aviso.
  */
-export async function sendPanicAlertPush(alert: {
-  id: number;
-  districtId: number;
-  type: string;
-  authorName: string;
-  sector: string;
-  address?: string;
-}): Promise<void> {
+export function buildPanicMessages(
+  alert: PanicPush,
+  radiusM: PanicRadius,
+): Message[] {
+  const body =
+    alert.type === "robbery" || alert.type === "fight"
+      ? `${alert.sector}. Observa y avisa por dónde van. No te acerques ni los persigas.`
+      : `${alert.sector}. Si puedes ayudar sin ponerte en riesgo, abre el mapa.`;
+  const data = {
+    type: "panic_alert",
+    alertId: String(alert.id),
+    alertType: alert.type,
+    title: PANIC_LABELS[alert.type] ?? PANIC_LABELS.other,
+    body,
+    latitude: String(alert.latitude),
+    longitude: String(alert.longitude),
+    radiusM: String(radiusM),
+    createdAt: alert.createdAt.toISOString(),
+  };
+  return toConditions(
+    zoneTopicsWithin(alert.latitude, alert.longitude, radiusM),
+  ).map((condition) => ({
+    condition,
+    data,
+    android: { priority: "high", ttl: PANIC_TTL_MS },
+  }));
+}
+
+/**
+ * Avisa a los teléfonos dentro del radio. Nunca lanza.
+ * @returns si Firebase aceptó el aviso para todas las zonas.
+ */
+export async function sendPanicAlertPush(
+  alert: PanicPush,
+  radiusM: PanicRadius,
+): Promise<boolean> {
+  const messenger = getMessenger();
+  if (!messenger) return false;
   try {
-    if (!initFcm()) return;
-
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const admin = require("firebase-admin");
-
-    const typeLabels: Record<string, string> = {
-      robbery: "🚨 Robo",
-      medical: "🏥 Emergencia médica",
-      fight: "⚔️ Pelea",
-      fire: "🔥 Incendio",
-      missing_person: "🔍 Persona desaparecida",
-      other: "⚠️ Alerta",
-    };
-
-    const title = typeLabels[alert.type] ?? "⚠️ Alerta de pánico";
-    const body = `${alert.authorName} reportó en ${alert.sector}${alert.address ? ` - ${alert.address}` : ""}`;
-
-    await admin.messaging().send({
-      notification: { title, body },
-      topic: `district-${alert.districtId}`,
-      android: {
-        priority: "high",
-        notification: {
-          channelId: "panic-alerts",
-          priority: "high",
-          visibility: "public",
-          tag: `panic-${alert.id}`,
-        },
-      },
-      data: {
-        type: "panic_alert",
-        alertId: String(alert.id),
-        districtId: String(alert.districtId),
-      },
-    });
-
+    const result = await messenger.sendEach(buildPanicMessages(alert, radiusM));
+    const failure = result.responses.find((response) => response.error);
+    if (failure) {
+      logger.error(
+        { err: failure.error, alertId: alert.id, failed: result.failureCount },
+        "[FCM] Parte de las zonas no recibió la alerta",
+      );
+      return false;
+    }
     logger.info(
-      { districtId: alert.districtId, alertId: alert.id },
-      "[FCM] Push enviado",
+      { alertId: alert.id, radiusM },
+      "[FCM] Alerta enviada a las zonas cercanas",
     );
+    return true;
   } catch (err) {
-    logger.error(
-      { err, alertId: alert.id },
-      "[FCM] Error al enviar push (best-effort, ignorado)",
-    );
+    logger.error({ err, alertId: alert.id }, "[FCM] Error al enviar push");
+    return false;
   }
 }
 
@@ -124,7 +146,8 @@ export async function sendMunicipalPushToUser(data: {
   reportId: number;
 }): Promise<void> {
   try {
-    if (!initFcm()) {
+    const messenger = getMessenger();
+    if (!messenger) {
       logger.warn(
         { userId: data.userId },
         "[FCM] No disponible — push municipal no enviado",
@@ -159,10 +182,7 @@ export async function sendMunicipalPushToUser(data: {
       return;
     }
 
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const admin = require("firebase-admin");
-
-    await admin.messaging().send({
+    await messenger.send({
       notification: { title: data.title, body: data.body },
       token: fcmToken,
       android: {
@@ -206,11 +226,10 @@ export async function sendProximityPush(data: {
   providerType: string;
 }): Promise<boolean> {
   try {
-    if (!initFcm()) return false;
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const admin = require("firebase-admin");
+    const messenger = getMessenger();
+    if (!messenger) return false;
 
-    await admin.messaging().send({
+    await messenger.send({
       notification: { title: data.title, body: data.body },
       token: data.token,
       android: {

@@ -1,4 +1,5 @@
 import { useState, useCallback } from "react";
+import { withoutMetadata } from "./without-metadata";
 
 interface UploadMetadata {
   name: string;
@@ -119,13 +120,14 @@ export function useUpload(options: UseUploadOptions = {}) {
   );
 
   const uploadFile = useCallback(
-    async (file: File): Promise<UploadResponse | null> => {
+    async (original: File): Promise<UploadResponse | null> => {
       setIsUploading(true);
       setError(null);
       setProgress(0);
 
       try {
         setProgress(10);
+        const file = await withoutMetadata(original);
         const signed = await requestSignedUpload(file);
 
         setProgress(35);

@@ -57,6 +57,11 @@ Pega el `chat_id` del canal (formato `-100…`) y **Guardar**. Ahí mismo puedes
 
 ## 5. Notas
 
+- **El canal debe ser privado.** Recibe también las denuncias reservadas (drogas,
+  prostíbulos, bares) con su ubicación exacta, que en la web solo ve la autoridad.
+- El código de `/vincular` sirve una sola vez; al usarlo se genera otro.
+- Las alertas de pánico también llegan a este canal.
+
 - Si un distrito no tiene canal y no hay `TELEGRAM_CHAT_ID` global, ese reporte
   simplemente no se envía a Telegram (el reporte se crea con normalidad).
 - El envío es best-effort y **no bloquea** la creación del reporte.

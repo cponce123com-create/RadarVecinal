@@ -12,14 +12,19 @@ import {
   resolutionConfirmationsTable,
   communityFlagsTable,
   userStrikesTable,
+  usersTable,
 } from "@workspace/db/schema";
-import { eq, desc, and, gt, sql, inArray, isNull } from "drizzle-orm";
+import { eq, desc, and, between, gt, sql, inArray, isNull } from "drizzle-orm";
 import { requireAuth, requireAdmin, optionalAuth, currentUser } from "./auth";
 import { getDistrictId, checkTenant } from "./tenant";
 import { getDistrictTerritory } from "../lib/district";
 import { isMunicipalityLevel, isModeratorLevel } from "../lib/roles";
 import { sendPanicAlertPush } from "../lib/fcm";
 import { expireStalePanicAlerts } from "../workers/maintenance";
+import { getNeighborAlias } from "../lib/neighborAlias";
+import { isStaffOf, presentAlert } from "../lib/privacy";
+import { defaultRadius } from "../lib/panicZones";
+import { notifyDistrictChannel } from "../lib/reportNotifier";
 
 const router: IRouter = Router();
 
@@ -36,9 +41,10 @@ const panicAlertSchema = z.object({
   latitude: z.number().min(-90).max(90),
   longitude: z.number().min(-180).max(180),
   address: z.string().optional().default(""),
-  authorName: z.string().min(1, "Nombre del autor requerido"),
   sector: z.string().min(1, "Sector requerido"),
   districtId: z.number().optional(),
+  // A qué distancia se avisa a los vecinos: 1 o 2 km.
+  radiusM: z.union([z.literal(1000), z.literal(2000)]).optional(),
 });
 
 const missingPersonSchema = z.object({
@@ -73,8 +79,7 @@ export function broadcastPanicAlert(alert: any) {
   const alertDistrictId = Number(alert.districtId);
   const payload = {
     event: "new_alert",
-    ...alert,
-    id: String(alert.id),
+    ...presentAlert(alert),
     createdAt: alert.createdAt?.toISOString?.() ?? alert.createdAt,
   };
   const body = "data: " + JSON.stringify(payload) + "\n\n";
@@ -177,17 +182,25 @@ router.get("/panic-alerts", optionalAuth, async (req, res) => {
       conditions.push(eq(panicAlertsTable.isActive, active === "true"));
     }
 
-    const alerts = await db
-      .select()
+    const rows = await db
+      .select({
+        alert: panicAlertsTable,
+        reporterName: usersTable.name,
+        reporterPhone: usersTable.phone,
+      })
       .from(panicAlertsTable)
+      .leftJoin(usersTable, eq(usersTable.id, panicAlertsTable.authorUserId))
       .where(and(...conditions))
       .orderBy(desc(panicAlertsTable.createdAt))
       .limit(50);
 
     return res.json({
-      alerts: alerts.map((a) => ({
-        ...a,
-        id: String(a.id),
+      alerts: rows.map(({ alert: a, reporterName, reporterPhone }) => ({
+        ...presentAlert(a),
+        // Serenazgo necesita saber a quién auxiliar; los demás vecinos, no.
+        ...(isStaffOf(req, a.districtId)
+          ? { reporterName: reporterName ?? a.authorName, reporterPhone }
+          : {}),
         createdAt: a.createdAt.toISOString(),
         resolvedAt: a.resolvedAt?.toISOString?.() ?? a.resolvedAt ?? null,
         expiresAt: a.expiresAt?.toISOString?.() ?? a.expiresAt ?? null,
@@ -198,6 +211,72 @@ router.get("/panic-alerts", optionalAuth, async (req, res) => {
     return res.status(500).json({ error: "Error interno del servidor." });
   }
 });
+
+/** Dos avisos anónimos a menos de esta distancia son el mismo hecho. */
+const SAME_PLACE_M = 150;
+const SAME_ALERT_MS = 5 * 60 * 1000;
+/** Lo máximo que la respuesta espera la confirmación de Firebase. */
+const PUSH_WAIT_MS = 3000;
+
+async function loadAlertAuthor(userId: number) {
+  const [row] = await db
+    .select({
+      id: usersTable.id,
+      alias: usersTable.alias,
+      vecinoId: usersTable.vecinoId,
+      isActive: usersTable.isActive,
+      suspendedUntil: usersTable.suspendedUntil,
+    })
+    .from(usersTable)
+    .where(eq(usersTable.id, userId))
+    .limit(1);
+  if (!row) return null;
+  const isSuspended =
+    row.suspendedUntil !== null && row.suspendedUntil.getTime() > Date.now();
+  return {
+    id: row.id,
+    alias: await getNeighborAlias(row),
+    isTrusted: row.isActive && !isSuspended,
+  };
+}
+
+async function findSameAlert(
+  districtId: number,
+  data: z.infer<typeof panicAlertSchema>,
+  authorId: number | null,
+) {
+  const dLat = SAME_PLACE_M / 111_320;
+  const dLng = dLat / Math.cos((data.latitude * Math.PI) / 180);
+  const sameSource = authorId
+    ? eq(panicAlertsTable.authorUserId, authorId)
+    : and(
+        between(
+          panicAlertsTable.latitude,
+          data.latitude - dLat,
+          data.latitude + dLat,
+        ),
+        between(
+          panicAlertsTable.longitude,
+          data.longitude - dLng,
+          data.longitude + dLng,
+        ),
+      );
+  const [row] = await db
+    .select()
+    .from(panicAlertsTable)
+    .where(
+      and(
+        eq(panicAlertsTable.districtId, districtId),
+        eq(panicAlertsTable.type, data.type),
+        eq(panicAlertsTable.isActive, true),
+        gt(panicAlertsTable.createdAt, new Date(Date.now() - SAME_ALERT_MS)),
+        sameSource,
+      ),
+    )
+    .orderBy(desc(panicAlertsTable.createdAt))
+    .limit(1);
+  return row ?? null;
+}
 
 // ── POST /panic-alerts ─────────────────────────────────────────────────────
 router.post("/panic-alerts", optionalAuth, async (req, res) => {
@@ -222,83 +301,43 @@ router.post("/panic-alerts", optionalAuth, async (req, res) => {
       .json({ error: "Se requiere distrito (districtId)." });
   }
 
-  // ── Anti-spam ────────────────────────────────────────────────────
-  if (user?.sub) {
-    // Validar authorName contra blacklist de palabras ofensivas
-    const BLACKLIST = [
-      /put[aeo]/i,
-      /mierda/i,
-      /coño/i,
-      /pendejo/i,
-      /hue[vs]/i,
-      /ctm/i,
-      /la[ck]s?[ao]s/i,
-    ];
-    for (const pattern of BLACKLIST) {
-      if (pattern.test(data.authorName)) {
-        return res.status(400).json({
-          error: "El nombre del autor contiene términos no permitidos.",
+  try {
+    const author = user ? await loadAlertAuthor(Number(user.sub)) : null;
+
+    // Repetir el envío (mala señal, doble toque) o que otro vecino sin cuenta
+    // avise del mismo hecho devuelve la alerta que ya existe. Antes tres avisos
+    // anónimos bloqueaban por 10 minutos a todo el sector.
+    const existing = await findSameAlert(districtId, data, author?.id ?? null);
+    if (existing) {
+      return res.status(200).json({
+        ...presentAlert(existing),
+        createdAt: existing.createdAt.toISOString(),
+        expiresAt: existing.expiresAt?.toISOString() ?? null,
+        duplicate: true,
+        neighborsNotified: false,
+      });
+    }
+
+    if (author) {
+      const [{ count: activeCount }] = await db
+        .select({ count: sql<number>`count(*)` })
+        .from(panicAlertsTable)
+        .where(
+          and(
+            eq(panicAlertsTable.authorUserId, author.id),
+            eq(panicAlertsTable.isActive, true),
+            gt(panicAlertsTable.expiresAt, new Date()),
+          ),
+        );
+      if (Number(activeCount) >= 2) {
+        return res.status(429).json({
+          error:
+            "Ya tienes 2 alertas activas. Si sigues en peligro, llama al 105.",
         });
       }
     }
 
-    // Autenticado: máximo 2 activas simultáneas (por authorName + districtId)
-    const [{ count: activeCount }] = await db
-      .select({ count: sql<number>`count(*)` })
-      .from(panicAlertsTable)
-      .where(
-        and(
-          eq(panicAlertsTable.authorName, data.authorName),
-          eq(panicAlertsTable.districtId, districtId),
-          eq(panicAlertsTable.isActive, true),
-        ),
-      );
-    if (Number(activeCount) >= 2) {
-      return res.status(429).json({
-        error: "Ya tienes 2 alertas activas. Espera a que se resuelvan.",
-      });
-    }
-
-    // Mismo tipo en últimos 5 min
-    const fiveMinAgo = new Date(Date.now() - 5 * 60 * 1000);
-    const [{ count: recentCount }] = await db
-      .select({ count: sql<number>`count(*)` })
-      .from(panicAlertsTable)
-      .where(
-        and(
-          eq(panicAlertsTable.authorName, data.authorName),
-          eq(panicAlertsTable.districtId, districtId),
-          eq(panicAlertsTable.type, data.type as any),
-          gt(panicAlertsTable.createdAt, fiveMinAgo),
-        ),
-      );
-    if (Number(recentCount) >= 1) {
-      return res.status(429).json({
-        error: "Ya enviaste una alerta del mismo tipo hace menos de 5 minutos.",
-      });
-    }
-  } else {
-    // Anónimo: máximo 3 alertas por IP en 10 minutos
-    const tenMinAgo = new Date(Date.now() - 10 * 60 * 1000);
-    const [{ count: ipCount }] = await db
-      .select({ count: sql<number>`count(*)` })
-      .from(panicAlertsTable)
-      .where(
-        and(
-          eq(panicAlertsTable.sector, data.sector),
-          eq(panicAlertsTable.districtId, districtId),
-          gt(panicAlertsTable.createdAt, tenMinAgo),
-        ),
-      );
-    // Nota: no tenemos campo IP en panic_alerts, usamos sector+authorName como aproximación
-    if (Number(ipCount) >= 3) {
-      return res.status(429).json({
-        error: "Demasiadas alertas desde este sector. Espera 10 minutos.",
-      });
-    }
-  }
-
-  try {
+    const authorName = author?.alias ?? "Vecino";
     const expiresAt = new Date(Date.now() + 2 * 60 * 60 * 1000); // 2 horas
 
     const [alert] = await db
@@ -309,7 +348,8 @@ router.post("/panic-alerts", optionalAuth, async (req, res) => {
         latitude: data.latitude,
         longitude: data.longitude,
         address: data.address ?? "",
-        authorName: data.authorName,
+        authorName,
+        authorUserId: author?.id ?? null,
         sector: data.sector,
         expiresAt,
       })
@@ -355,7 +395,8 @@ router.post("/panic-alerts", optionalAuth, async (req, res) => {
         district: territory?.name ?? "San Ramón",
         province: territory?.province ?? "Chanchamayo",
         department: territory?.department ?? "Junín",
-        authorName: data.authorName,
+        authorName,
+        authorUserId: author?.id ?? null,
         panicAlertId: alert.id,
       })
       .returning()
@@ -384,12 +425,26 @@ router.post("/panic-alerts", optionalAuth, async (req, res) => {
     // Broadcast SSE solo a clientes del mismo distrito
     broadcastPanicAlert(alert);
 
-    // FCM push nativo a dispositivos Android — best-effort, no await
-    sendPanicAlertPush(alert).catch(() => {});
+    // El aviso masivo a los teléfonos exige una cuenta sin sanciones: una falsa
+    // alarma anónima podría lanzar a los vecinos contra un inocente. La alerta
+    // sin cuenta igual llega al panel, al canal del distrito y a la web.
+    // Se espera el resultado para no decir "vecinos avisados" si no salió, pero
+    // sin retener la respuesta si Firebase tarda.
+    const push = author?.isTrusted
+      ? sendPanicAlertPush(alert, data.radiusM ?? defaultRadius(alert.type))
+      : Promise.resolve(false);
+    if (mirrorReport) void notifyDistrictChannel(mirrorReport);
+    const neighborsNotified = await Promise.race([
+      push,
+      new Promise<boolean>((resolve) =>
+        setTimeout(() => resolve(false), PUSH_WAIT_MS).unref(),
+      ),
+    ]);
 
     return res.status(201).json({
-      ...alert,
-      id: String(alert.id),
+      ...presentAlert(alert),
+      duplicate: false,
+      neighborsNotified,
       createdAt: alert.createdAt.toISOString(),
       expiresAt: expiresAt.toISOString(),
     });
@@ -498,8 +553,7 @@ router.patch(
       broadcastAlertResolved(String(alert.id));
 
       return res.json({
-        ...updated,
-        id: String(updated.id),
+        ...presentAlert(updated),
         createdAt: updated.createdAt.toISOString(),
         resolvedAt:
           updated.resolvedAt?.toISOString?.() ?? updated.resolvedAt ?? null,

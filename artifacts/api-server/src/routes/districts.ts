@@ -8,6 +8,21 @@ import { MemoryCache } from "../lib/memoryCache";
 
 const router: IRouter = Router();
 
+// Columnas públicas. `telegramLinkCode` y `telegramChatId` quedan fuera: con el
+// código cualquiera podía desviar a su propio chat los reportes del distrito.
+const publicColumns = {
+  id: districtsTable.id,
+  slug: districtsTable.slug,
+  name: districtsTable.name,
+  province: districtsTable.province,
+  department: districtsTable.department,
+  centerLat: districtsTable.centerLat,
+  centerLng: districtsTable.centerLng,
+  defaultZoom: districtsTable.defaultZoom,
+  boundary: districtsTable.boundary,
+  isActive: districtsTable.isActive,
+};
+
 // Item 9: In-memory cache for districts (60s TTL)
 const districtsCache = new MemoryCache<any>();
 
@@ -22,7 +37,7 @@ router.get("/districts", async (_req, res) => {
     }
 
     const districts = await db
-      .select()
+      .select(publicColumns)
       .from(districtsTable)
       .where(eq(districtsTable.isActive, true))
       .orderBy(districtsTable.name);
@@ -55,7 +70,7 @@ router.get("/districts/nearby", async (req, res) => {
   }
   try {
     const districts = await db
-      .select()
+      .select(publicColumns)
       .from(districtsTable)
       .where(eq(districtsTable.isActive, true));
     // Calcular distancia con haversine y ordenar
@@ -105,7 +120,7 @@ router.get("/districts/locate", async (req, res) => {
 
     // 1. Intentar detección exacta por polígono
     const districtsWithBoundary = await db
-      .select()
+      .select(publicColumns)
       .from(districtsTable)
       .where(eq(districtsTable.isActive, true));
 
@@ -136,7 +151,7 @@ router.get("/districts/locate", async (req, res) => {
 
     // 2. Fallback: haversine — buscar el distrito activo más cercano
     const allActive = await db
-      .select()
+      .select(publicColumns)
       .from(districtsTable)
       .where(eq(districtsTable.isActive, true));
 

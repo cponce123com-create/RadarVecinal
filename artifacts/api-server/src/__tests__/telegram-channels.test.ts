@@ -92,6 +92,20 @@ describe.skipIf(!process.env.DATABASE_URL)(
       expect(d.chatId).toBe("-1009988776655");
     });
 
+    it("un código ya usado no sirve para desviar el canal", async () => {
+      await request(app)
+        .post("/api/telegram/webhook")
+        .send({
+          channel_post: { chat: { id: -666 }, text: `/vincular ${code}` },
+        });
+      const [d] = await db
+        .select({ chatId: districtsTable.telegramChatId })
+        .from(districtsTable)
+        .where(eq(districtsTable.id, districtId))
+        .limit(1);
+      expect(d.chatId).toBe("-1009988776655");
+    });
+
     it("webhook ignora códigos inválidos (no cambia nada)", async () => {
       const res = await request(app)
         .post("/api/telegram/webhook")
@@ -131,7 +145,9 @@ describe.skipIf(!process.env.DATABASE_URL)(
         .set("Authorization", `Bearer ${superToken}`);
       expect(res.status).toBe(200);
       expect(res.body.linked).toBe(true);
-      expect(res.body.linkCode).toBe(code);
+      // Al vincularse, el código anterior se reemplazó por uno nuevo.
+      expect(res.body.linkCode).toMatch(/^[0-9A-F]{12}$/);
+      expect(res.body.linkCode).not.toBe(code);
     });
 
     it("webhook exige el secret cuando está configurado", async () => {

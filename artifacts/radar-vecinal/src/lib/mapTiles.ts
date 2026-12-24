@@ -28,7 +28,7 @@
 const CARTO_API_KEY = (import.meta.env.VITE_CARTO_API_KEY ?? "").trim();
 
 const CARTO_API_KEY_QUERY = CARTO_API_KEY
-  ? `?api_key=${encodeURIComponent(CARTO_API_KEY)}`
+  ? `?key=${encodeURIComponent(CARTO_API_KEY)}`
   : "";
 
 /** true → CARTO (con clave); false → Esri (sin clave). */
@@ -37,10 +37,10 @@ export const USING_CARTO = CARTO_API_KEY.length > 0;
 /**
  * URL plantilla para `<TileLayer url={MAP_TILE_URL} />`.
  * Esri pide las teselas en orden `{z}/{y}/{x}`; CARTO en `{z}/{x}/{y}`
- * (`{s}` reparte entre subdominios y `{r}` añade "@2x" en pantallas densas).
+ * (`{r}` añade "@2x" en pantallas densas). CARTO espera la clave en `key`.
  */
 export const MAP_TILE_URL = USING_CARTO
-  ? `https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png${CARTO_API_KEY_QUERY}`
+  ? `https://basemaps.cartocdn.com/rastertiles/dark_all/{z}/{x}/{y}{r}.png${CARTO_API_KEY_QUERY}`
   : "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}";
 
 /**

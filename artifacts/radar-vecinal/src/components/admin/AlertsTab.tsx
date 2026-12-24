@@ -277,7 +277,10 @@ export default function AlertsTab() {
                       addSuffix: true,
                     })}
                   </span>
-                  <span>por {alert.authorName}</span>
+                  <span>
+                    por {alert.reporterName ?? alert.authorName}
+                    {alert.reporterPhone && ` · ${alert.reporterPhone}`}
+                  </span>
                 </div>
               </div>
               <div className="flex items-center gap-1.5 flex-shrink-0">

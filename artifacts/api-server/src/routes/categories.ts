@@ -16,8 +16,9 @@ import {
   subscriptionsTable,
 } from "@workspace/db/schema";
 import { eq, and } from "drizzle-orm";
-import { requireAuth, requireAdmin, currentUser } from "./auth";
+import { requireAuth, requireAdmin, optionalAuth, currentUser } from "./auth";
 import { getDistrictId, checkTenant } from "./tenant";
+import { canSeeReport, isStaffOf } from "../lib/privacy";
 
 const router: IRouter = Router();
 
@@ -180,9 +181,24 @@ router.patch(
 );
 
 // ── GET /reports/:id/timeline — timeline público del reporte ────────────────
-router.get("/reports/:id/timeline", async (req, res) => {
+router.get("/reports/:id/timeline", optionalAuth, async (req, res) => {
   try {
     const reportId = parseInt(req.params.id as string);
+    const [report] = await db
+      .select({
+        category: reportsTable.category,
+        districtId: reportsTable.districtId,
+        authorUserId: reportsTable.authorUserId,
+        deletedAt: reportsTable.deletedAt,
+      })
+      .from(reportsTable)
+      .where(eq(reportsTable.id, reportId))
+      .limit(1);
+    if (!report || !canSeeReport(req, report))
+      return res.status(404).json({ error: "Reporte no encontrado." });
+
+    // `changedBy` guarda correos y direcciones IP: solo para el personal.
+    const isStaff = isStaffOf(req, report.districtId);
     const entries = await db
       .select()
       .from(auditLogTable)
@@ -198,6 +214,8 @@ router.get("/reports/:id/timeline", async (req, res) => {
       entries: entries.map((e) => ({
         ...e,
         id: String(e.id),
+        changedBy: isStaff ? e.changedBy : null,
+        changedById: isStaff ? e.changedById : null,
         createdAt: e.createdAt.toISOString(),
       })),
     });

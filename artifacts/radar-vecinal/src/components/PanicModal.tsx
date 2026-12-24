@@ -293,7 +293,8 @@ export function PanicModal({ isOpen, onClose }: PanicModalProps) {
           latitude: effectiveLat,
           longitude: effectiveLng,
           address,
-          authorName: user?.name || "Vecino anónimo",
+          // El servidor pone el alias; el nombre real no se envía.
+          authorName: "Vecino",
           sector: user?.sector || currentDistrict || "Sin sector",
           districtId: currentDistrictId,
         },
@@ -640,14 +641,14 @@ export function PanicModal({ isOpen, onClose }: PanicModalProps) {
                   Alerta enviada
                 </h3>
                 <p className="text-sm text-muted-foreground mb-2">
-                  Serenazgo y los vecinos de{" "}
+                  Tu ubicación ya figura en la central de{" "}
                   <span className="text-white/80 font-semibold">
                     {currentDistrict}
-                  </span>{" "}
-                  ya fueron notificados con tu ubicación.
+                  </span>
+                  .
                 </p>
                 <p className="text-[11px] text-muted-foreground/70 mb-7">
-                  Si la emergencia empeora, llama al{" "}
+                  Si estás en peligro, no esperes respuesta: llama al{" "}
                   <span className="text-white/70 font-semibold">105</span>{" "}
                   (Policía Nacional).
                 </p>

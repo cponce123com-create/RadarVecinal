@@ -39,7 +39,6 @@ interface Report {
   contactEmail?: string | null;
   authorName?: string;
   isAnonymous?: boolean;
-  authorUserId?: string | null;
 }
 
 // FASE 5: Extended report type for moderation queue

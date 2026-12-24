@@ -10,6 +10,7 @@ import { Router } from "express";
 import { db } from "@workspace/db";
 import { reportsTable, districtsTable } from "@workspace/db/schema";
 import { eq, desc, and } from "drizzle-orm";
+import { presentReport, visibleReports } from "../lib/privacy";
 
 const router = Router();
 
@@ -58,20 +59,21 @@ router.get("/embed/map", async (req, res) => {
       return;
     }
 
-    const reports = await db
-      .select({
-        id: reportsTable.id,
-        title: reportsTable.title,
-        category: reportsTable.category,
-        latitude: reportsTable.latitude,
-        longitude: reportsTable.longitude,
-        status: reportsTable.status,
-        createdAt: reportsTable.createdAt,
-      })
+    const rows = await db
+      .select()
       .from(reportsTable)
-      .where(eq(reportsTable.districtId, district.id))
+      .where(and(eq(reportsTable.districtId, district.id), visibleReports(req)))
       .orderBy(desc(reportsTable.createdAt))
       .limit(20);
+    const reports = rows
+      .map((row) => presentReport(req, row))
+      .map(({ id, title, category, latitude, longitude }) => ({
+        id,
+        title,
+        category,
+        latitude,
+        longitude,
+      }));
 
     res.set("Access-Control-Allow-Origin", "*");
     res.send(`
@@ -104,12 +106,13 @@ router.get("/embed/map", async (req, res) => {
   <script>
     var map = L.map('map', { zoomControl: false, scrollWheelZoom: false }).setView([${district.centerLat || -11.1}, ${district.centerLng || -75.3}], ${district.defaultZoom || 13});
     L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', { attribution: 'Tiles © Esri', maxNativeZoom: 16, maxZoom: 18 }).addTo(map);
-    var reports = ${JSON.stringify(reports)};
+    var reports = ${JSON.stringify(reports).replace(/</g, "\\u003c")};
+    function text(value) { var el = document.createElement('span'); el.textContent = value; return el.innerHTML; }
     var colors = { robbery: '#ef4444', fight: '#f59e0b', suspicious: '#8b5cf6', garbage: '#22c55e', water_cut: '#3b82f6', noise: '#ec4899', fire: '#ef4444', medical_emergency: '#06b6d4', other: '#6b7280' };
     reports.forEach(function(r) {
       if (!r.latitude || !r.longitude) return;
       var color = colors[r.category] || '#6b7280';
-      L.circleMarker([r.latitude, r.longitude], { radius: 6, color: color, fillColor: color, fillOpacity: 0.6, weight: 2 }).addTo(map).bindPopup('<b>' + r.title + '</b><br>' + r.category);
+      L.circleMarker([r.latitude, r.longitude], { radius: 6, color: color, fillColor: color, fillOpacity: 0.6, weight: 2 }).addTo(map).bindPopup('<b>' + text(r.title) + '</b><br>' + r.category);
     });
   <\/script>
 </body>

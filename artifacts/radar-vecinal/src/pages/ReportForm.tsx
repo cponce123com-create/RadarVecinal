@@ -744,7 +744,7 @@ export default function ReportForm() {
                     </p>
                     <p className="text-[11px] text-muted-foreground mt-0.5">
                       {isSensitive
-                        ? "Categoría delicada: tu identidad queda protegida automáticamente."
+                        ? "Categoría delicada: no sale en el mapa público ni muestra tu nombre."
                         : user
                           ? "Puedes cambiar tu nombre en clave desde tu Perfil."
                           : "Inicia sesión para tener tu propio nombre en clave."}
@@ -938,8 +938,8 @@ export default function ReportForm() {
                         Reporte siempre anónimo
                       </p>
                       <p className="text-xs text-purple-400/70 mt-0.5">
-                        Categoría delicada. Solo administradores ven quién
-                        reportó.
+                        Categoría delicada. Solo la ve la autoridad de tu
+                        distrito, sin tu nombre, y no sale en el mapa público.
                       </p>
                     </div>
                   </div>

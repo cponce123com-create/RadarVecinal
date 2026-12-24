@@ -10,7 +10,7 @@ import { sendTelegramMessage } from "../lib/telegram";
 const router: IRouter = Router();
 
 function genLinkCode(): string {
-  return randomBytes(4).toString("hex").toUpperCase(); // 8 hex
+  return randomBytes(6).toString("hex").toUpperCase(); // 12 hex
 }
 
 async function ensureLinkCode(districtId: number): Promise<string> {
@@ -137,7 +137,8 @@ router.post("/telegram/webhook", async (req: Request, res: Response) => {
       }
       await db
         .update(districtsTable)
-        .set({ telegramChatId: chatId })
+        // El código es de un solo uso: queda escrito en el chat donde se vinculó.
+        .set({ telegramChatId: chatId, telegramLinkCode: genLinkCode() })
         .where(eq(districtsTable.id, d.id));
       await sendTelegramMessage(
         chatId,

@@ -34,7 +34,15 @@ import {
 } from "./auth";
 import { getDistrictId, checkTenant } from "./tenant";
 import { sendStatusChangeEmail } from "../lib/email";
-import { notifyReportToTelegram } from "../lib/telegram";
+import { notifyDistrictChannel } from "../lib/reportNotifier";
+import { getNeighborAlias } from "../lib/neighborAlias";
+import {
+  canSeeReport,
+  isReservedCategory,
+  isStaffOf,
+  presentReport,
+  visibleReports,
+} from "../lib/privacy";
 import { getDistrictTerritory } from "../lib/district";
 
 const router: IRouter = Router();
@@ -134,7 +142,7 @@ router.get("/reports", optionalAuth, async (req, res) => {
         .json({ error: `Urgencia inválida: "${urgency}".` });
     }
     const districtId = getDistrictId(req);
-    const conditions: any[] = [isNull(reportsTable.deletedAt)];
+    const conditions: any[] = [visibleReports(req)];
     if (districtId) {
       conditions.push(eq(reportsTable.districtId, districtId));
     }
@@ -151,7 +159,13 @@ router.get("/reports", optionalAuth, async (req, res) => {
         or(
           ilike(reportsTable.title, like),
           ilike(reportsTable.description, like),
-          ilike(reportsTable.address, like),
+          // Buscar por dirección no debe confirmar la de un reporte anónimo.
+          and(
+            ilike(reportsTable.address, like),
+            districtId && isStaffOf(req, districtId)
+              ? undefined
+              : eq(reportsTable.isAnonymous, false),
+          ),
           ilike(reportsTable.sector, like),
         ),
       );
@@ -195,6 +209,7 @@ router.get("/reports", optionalAuth, async (req, res) => {
         audioUrl: reportsTable.audioUrl,
         authorName: reportsTable.authorName,
         authorUserId: reportsTable.authorUserId,
+        panicAlertId: reportsTable.panicAlertId,
         confirmedCount: reportsTable.confirmedCount,
         createdAt: reportsTable.createdAt,
         updatedAt: reportsTable.updatedAt,
@@ -205,31 +220,13 @@ router.get("/reports", optionalAuth, async (req, res) => {
       .limit(limitNum)
       .offset(offsetNum);
 
-    const user = req.jwtUser;
-    const userId = user?.sub ? parseInt(user.sub) : null;
-
     return res.json({
-      reports: reports.map((r) => {
-        // Anonimizar: solo el autor del reporte ve su nombre real
-        const isOwner = userId && r.authorUserId === userId;
-        return {
-          ...r,
-          id: String(r.id),
-          contactPhone: isOwner ? (r as any).contactPhone : undefined,
-          contactEmail: isOwner ? (r as any).contactEmail : undefined,
-          authorName: r.authorName,
-          createdAt:
-            typeof r.createdAt === "object" &&
-            "toISOString" in (r.createdAt as any)
-              ? (r.createdAt as Date).toISOString()
-              : String(r.createdAt),
-          updatedAt:
-            typeof r.updatedAt === "object" &&
-            "toISOString" in (r.updatedAt as any)
-              ? (r.updatedAt as Date).toISOString()
-              : String(r.updatedAt),
-        };
-      }),
+      reports: reports.map((r) => ({
+        ...presentReport(req, r),
+        id: String(r.id),
+        createdAt: r.createdAt.toISOString(),
+        updatedAt: r.updatedAt.toISOString(),
+      })),
       total: Number(count),
     });
   } catch (err) {
@@ -262,24 +259,16 @@ router.post("/reports", optionalAuth, async (req, res) => {
       .json({ error: "Se requiere distrito (districtId)." });
   }
 
-  // B-12: Forzar anonimato para categorías sensibles
-  const SENSITIVE = [
-    "informal_commerce",
-    "prostitution",
-    "drug_point",
-    "bar_trouble",
-  ];
-  const isAnonymous = SENSITIVE.includes(data.category)
+  // B-12: Forzar anonimato para categorías reservadas
+  const isAnonymous = isReservedCategory(data.category)
     ? true
     : data.isAnonymous;
 
   try {
-    // Obtener/crear vecinoId para el usuario
-    let vecinoId: number | null = null;
     let authorName = "Anónimo";
     let authorUserId: number | null = null;
     if (user && user.sub) {
-      // Usuario autenticado: obtener su vecinoId/alias o crear vecinoId
+      // Usuario autenticado: se publica con su alias, nunca con su nombre real
       const [dbUser] = await db
         .select({
           vecinoId: usersTable.vecinoId,
@@ -310,25 +299,7 @@ router.post("/reports", optionalAuth, async (req, res) => {
       }
       if (dbUser) {
         authorUserId = dbUser.id;
-        vecinoId = dbUser.vecinoId;
-        if (!vecinoId) {
-          // Generar vecinoId determinista de 6 dígitos
-          vecinoId = (dbUser.id * 982451653 + 1610612741) % 1000000;
-          // Asegurar 6 dígitos (entre 100000 y 999999)
-          vecinoId = vecinoId < 100000 ? vecinoId + 100000 : vecinoId;
-          await db
-            .update(usersTable)
-            .set({ vecinoId })
-            .where(eq(usersTable.id, dbUser.id));
-        }
-        if (!isAnonymous) {
-          // El alias personalizado del vecino tiene prioridad sobre el código autogenerado
-          const customAlias = dbUser.alias?.trim();
-          authorName =
-            customAlias && customAlias.length > 0
-              ? customAlias
-              : `Vecino ${String(vecinoId).padStart(6, "0")}`;
-        }
+        if (!isAnonymous) authorName = await getNeighborAlias(dbUser);
       }
     } else if (!isAnonymous) {
       // Usuario no autenticado: se publica con identidad genérica
@@ -424,36 +395,10 @@ router.post("/reports", optionalAuth, async (req, res) => {
     // Notificar al canal de Telegram DEL DISTRITO (best-effort, no bloquea la
     // respuesta ni hace fallar el reporte si Telegram está caído o sin
     // configurar). Cada distrito tiene su propio canal; si no, cae al global.
-    (async () => {
-      const [d] = await db
-        .select({ chatId: districtsTable.telegramChatId })
-        .from(districtsTable)
-        .where(eq(districtsTable.id, districtId))
-        .limit(1);
-      await notifyReportToTelegram(
-        {
-          id: report.id,
-          title: report.title,
-          description: report.description,
-          category: report.category,
-          urgency: report.urgency,
-          latitude: report.latitude,
-          longitude: report.longitude,
-          address: report.address,
-          sector: report.sector,
-          districtName: report.district,
-          authorName: report.authorName,
-          isAnonymous: report.isAnonymous,
-          imageUrl: report.imageUrl,
-          audioUrl: report.audioUrl,
-          createdAt: report.createdAt,
-        },
-        d?.chatId ?? null,
-      );
-    })().catch((err) => req.log.error({ err }, "Telegram notify failed"));
+    void notifyDistrictChannel(report);
 
     return res.status(201).json({
-      ...report,
+      ...presentReport(req, report),
       id: String(report.id),
       createdAt: report.createdAt.toISOString(),
       updatedAt: report.updatedAt.toISOString(),
@@ -501,10 +446,15 @@ router.get("/reports/nearby", optionalAuth, async (req, res) => {
 
   try {
     // M-08: Bounding box pre-filtro SQL para reducir dataset antes de haversine
-    const LAT_DEG = radius / 111000;
-    const LNG_DEG = radius / (111000 * Math.cos((lat * Math.PI) / 180));
+    // El margen cubre el redondeo de los reportes anónimos: sin él, el borde de
+    // la caja delataría su ubicación exacta.
+    const ROUNDING_MARGIN = 0.001;
+    const LAT_DEG = radius / 111000 + ROUNDING_MARGIN;
+    const LNG_DEG =
+      radius / (111000 * Math.cos((lat * Math.PI) / 180)) + ROUNDING_MARGIN;
 
     const bboxConditions = [
+      visibleReports(req),
       eq(reportsTable.districtId, districtId),
       sql`${reportsTable.latitude} BETWEEN ${lat - LAT_DEG} AND ${lat + LAT_DEG}`,
       sql`${reportsTable.longitude} BETWEEN ${lng - LNG_DEG} AND ${lng + LNG_DEG}`,
@@ -530,7 +480,10 @@ router.get("/reports/nearby", optionalAuth, async (req, res) => {
       return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
     }
 
+    // La distancia se mide sobre la ubicación ya aproximada: con la exacta se
+    // podría triangular desde dónde se hizo un reporte anónimo.
     const nearby = candidates
+      .map((r) => presentReport(req, r))
       .map((r) => ({
         id: String(r.id),
         title: r.title,
@@ -561,7 +514,10 @@ router.get("/reports/nearby", optionalAuth, async (req, res) => {
 
 // ── GET /reports/:id — M-04: con auth opcional + tenant filter ────────────
 // Item 3: Explicit column projection — contactPhone/contactEmail only for author
-router.get("/reports/:id", optionalAuth, async (req, res) => {
+router.get("/reports/:id", optionalAuth, async (req, res, next) => {
+  // Deja pasar rutas con nombre como /reports/reviewing: esta las capturaba y
+  // la cola de moderación respondía siempre con error 500.
+  if (!/^\d+$/.test(String(req.params.id))) return next();
   try {
     const [report] = await db
       .select({
@@ -587,6 +543,8 @@ router.get("/reports/:id", optionalAuth, async (req, res) => {
         confirmedCount: reportsTable.confirmedCount,
         resolutionConfirmedCount: reportsTable.resolutionConfirmedCount,
         assignedTo: reportsTable.assignedTo,
+        panicAlertId: reportsTable.panicAlertId,
+        deletedAt: reportsTable.deletedAt,
         createdAt: reportsTable.createdAt,
         updatedAt: reportsTable.updatedAt,
       })
@@ -594,7 +552,7 @@ router.get("/reports/:id", optionalAuth, async (req, res) => {
       .where(eq(reportsTable.id, parseInt(req.params.id as string)))
       .limit(1);
 
-    if (!report)
+    if (!report || !canSeeReport(req, report))
       return res.status(404).json({ error: "Reporte no encontrado." });
 
     // M-04: Si el usuario está autenticado, verificar que pertenezca al mismo distrito
@@ -605,13 +563,8 @@ router.get("/reports/:id", optionalAuth, async (req, res) => {
         .json({ error: "No puedes ver reportes de otro distrito." });
     }
 
-    const userId = user?.sub ? parseInt(user.sub) : null;
-    const isOwner = userId && report.authorUserId === userId;
-
     return res.json({
-      ...report,
-      contactPhone: isOwner ? report.contactPhone : undefined,
-      contactEmail: isOwner ? report.contactEmail : undefined,
+      ...presentReport(req, report),
       id: String(report.id),
       createdAt: report.createdAt.toISOString(),
       updatedAt: report.updatedAt.toISOString(),
@@ -690,7 +643,7 @@ router.patch(
       }
 
       return res.json({
-        ...updated,
+        ...presentReport(req, updated),
         id: String(updated.id),
         createdAt: updated.createdAt.toISOString(),
         updatedAt: updated.updatedAt.toISOString(),
@@ -765,13 +718,15 @@ router.post("/reports/:id/confirm", optionalAuth, async (req, res) => {
         id: reportsTable.id,
         districtId: reportsTable.districtId,
         authorUserId: reportsTable.authorUserId,
+        category: reportsTable.category,
+        deletedAt: reportsTable.deletedAt,
         status: reportsTable.status,
       })
       .from(reportsTable)
       .where(eq(reportsTable.id, reportId))
       .limit(1);
 
-    if (!report)
+    if (!report || !canSeeReport(req, report))
       return res.status(404).json({ error: "Reporte no encontrado." });
 
     // M-04: Verificar tenant si el usuario está autenticado
@@ -896,7 +851,7 @@ router.post(
         .where(eq(reportsTable.id, reportId))
         .limit(1);
 
-      if (!report)
+      if (!report || !canSeeReport(req, report))
         return res.status(404).json({ error: "Reporte no encontrado." });
 
       if (report.status !== "resolved") {
@@ -1086,7 +1041,7 @@ router.post(
         .catch(() => {});
 
       return res.json({
-        ...updated,
+        ...presentReport(req, updated),
         id: String(updated.id),
         createdAt: updated.createdAt.toISOString(),
         updatedAt: updated.updatedAt.toISOString(),
@@ -1175,7 +1130,7 @@ router.post("/reports/:id/mark-found", requireAuth, async (req, res) => {
       .catch(() => {});
 
     return res.json({
-      ...updated,
+      ...presentReport(req, updated),
       id: String(updated.id),
       createdAt: updated.createdAt.toISOString(),
       updatedAt: updated.updatedAt.toISOString(),
@@ -1478,7 +1433,7 @@ router.post("/reports/:id/flag-community", requireAuth, async (req, res) => {
       .where(eq(reportsTable.id, reportId))
       .limit(1);
 
-    if (!report)
+    if (!report || !canSeeReport(req, report))
       return res.status(404).json({ error: "Reporte no encontrado." });
 
     // No permitir que el autor se auto-flagge
@@ -1809,8 +1764,11 @@ router.get(
           sector: r.sector,
           district: r.district,
           districtId: r.districtId,
-          authorName: author?.name ?? r.authorName,
-          authorUserId: r.authorUserId ? String(r.authorUserId) : null,
+          isAnonymous: r.isAnonymous,
+          // El anonimato vale también frente a quien modera.
+          authorName: r.isAnonymous
+            ? "Anónimo"
+            : (author?.name ?? r.authorName),
           strikeCount: author ? (strikesByUser.get(r.authorUserId!) ?? 0) : 0,
           trustScore: author?.trustScore ?? 50,
           communityFlagCount: flagsByReport.get(r.id) ?? 0,
@@ -1888,7 +1846,7 @@ router.post(
         .catch(() => {});
 
       return res.json({
-        ...updated,
+        ...presentReport(req, updated),
         id: String(updated.id),
         createdAt: updated.createdAt.toISOString(),
         updatedAt: updated.updatedAt.toISOString(),
@@ -1910,7 +1868,7 @@ router.post("/reports/:id/static-info", optionalAuth, async (req, res) => {
       .where(eq(reportsTable.id, parseInt(req.params.id as string)))
       .limit(1);
 
-    if (!report)
+    if (!report || !canSeeReport(req, report))
       return res.status(404).json({ error: "Reporte no encontrado." });
 
     // Buscar punto estático cercano (radio 50m)

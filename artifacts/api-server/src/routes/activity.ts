@@ -5,9 +5,10 @@ import {
   panicAlertsTable,
   missingPersonsTable,
 } from "@workspace/db/schema";
-import { desc, eq, and, sql, type SQL } from "drizzle-orm";
+import { desc, eq, and, isNull, sql, type SQL } from "drizzle-orm";
 import { optionalAuth } from "./auth";
 import { getDistrictId } from "./tenant";
+import { visibleReports } from "../lib/privacy";
 
 const router: IRouter = Router();
 
@@ -32,11 +33,12 @@ router.get("/activity", optionalAuth, async (req, res) => {
           category: reportsTable.category,
           urgency: reportsTable.urgency,
           sector: reportsTable.sector,
-          authorName: reportsTable.authorName,
+          // Las alertas de pánico antiguas guardaban aquí el nombre real.
+          authorName: sql<string>`CASE WHEN ${reportsTable.panicAlertId} IS NOT NULL AND ${reportsTable.authorUserId} IS NULL THEN 'Vecino' ELSE ${reportsTable.authorName} END`,
           createdAt: reportsTable.createdAt,
         })
         .from(reportsTable)
-        .where(filter(reportsTable) ?? sql`TRUE`)
+        .where(and(filter(reportsTable), visibleReports(req)))
         .orderBy(desc(reportsTable.createdAt))
         .limit(limit),
 
@@ -49,7 +51,7 @@ router.get("/activity", optionalAuth, async (req, res) => {
           category: sql<string | null>`NULL`,
           urgency: sql<string | null>`NULL`,
           sector: panicAlertsTable.sector,
-          authorName: panicAlertsTable.authorName,
+          authorName: sql<string>`CASE WHEN ${panicAlertsTable.authorUserId} IS NULL THEN 'Vecino' ELSE ${panicAlertsTable.authorName} END`,
           createdAt: panicAlertsTable.createdAt,
         })
         .from(panicAlertsTable)
@@ -66,11 +68,17 @@ router.get("/activity", optionalAuth, async (req, res) => {
           category: sql<string | null>`NULL`,
           urgency: sql<string | null>`NULL`,
           sector: sql<string>`''`,
-          authorName: missingPersonsTable.reportedBy,
+          // Quién reportó la desaparición es dato reservado del distrito.
+          authorName: sql<string>`'Vecino'`,
           createdAt: missingPersonsTable.createdAt,
         })
         .from(missingPersonsTable)
-        .where(filter(missingPersonsTable) ?? sql`TRUE`)
+        .where(
+          and(
+            filter(missingPersonsTable),
+            isNull(missingPersonsTable.deletedAt),
+          ),
+        )
         .orderBy(desc(missingPersonsTable.createdAt))
         .limit(limit),
     ]);

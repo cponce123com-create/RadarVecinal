@@ -1,81 +1,117 @@
 name: 📱 Build Android APK
 
-# Compila el APK de depuración en la nube (los runners de GitHub sí tienen el
-# Android SDK y acceso a los servidores de Google). Se puede lanzar a mano desde
-# la pestaña Actions, o automáticamente al crear un tag vX.Y.Z.
+# Compila la app nativa (carpeta android-app) y la prueba en un teléfono
+# virtual contra el servidor de este repositorio. Se lanza solo al cambiar la
+# app, o a mano desde la pestaña Actions.
 on:
   workflow_dispatch:
   push:
-    tags: ["v*"]
+    paths:
+      - "android-app/**"
+      - ".github/workflows/android.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: android-app
 
 jobs:
-  build-apk:
-    name: Build debug APK
+  apk:
+    name: APK
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
 
+      # Sin el secreto GOOGLE_SERVICES_JSON la app compila igual, pero no recibe
+      # avisos cuando está cerrada. Ver ANDROID_PUSH_SETUP.md.
+      - name: Datos de Firebase
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          else
+            echo "::warning::Falta GOOGLE_SERVICES_JSON: el APK no recibirá avisos con la app cerrada."
+          fi
+
+      - name: Pruebas y revisión
+        run: ./gradlew testDebugUnitTest lintDebug --console=plain
+      - name: Compilar
+        run: ./gradlew assembleRelease --console=plain
+      - name: Preparar
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk radar-vecinal.apk
+          ls -lh radar-vecinal.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: radar-vecinal-apk
+          path: android-app/radar-vecinal.apk
+
+  recorrido:
+    name: Recorrido en un teléfono virtual
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: radarvecinal_test
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/radarvecinal_test
+      JWT_SECRET: ci-test-secret-not-a-real-credential-min32ch
+      SUPER_ADMIN_EMAIL: superadmin@prueba.pe
+      NODE_ENV: production
+      PORT: "3000"
+    steps:
+      - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: "pnpm"
-      - run: pnpm install --frozen-lockfile
-
-      - name: Compilar la web app (Vite)
-        run: pnpm exec vite build
-        working-directory: artifacts/radar-vecinal
-
+          cache: pnpm
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "21"
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
 
-      - name: Instalar Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Paquetes del SDK (Capacitor 7 → android-35)
-        run: sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
-
-      - name: Generar la plataforma Android (Capacitor)
-        run: npx cap add android
-
-      - name: Sincronizar Capacitor
-        run: npx cap sync android
-
-      # Firebase (push): si el secreto GOOGLE_SERVICES_JSON está configurado,
-      # escribe google-services.json y aplica el plugin de Google Services en el
-      # proyecto Android recién generado. Sin el secreto, el APK se compila igual
-      # pero sin push (best-effort).
-      - name: Configurar Firebase para push (si hay secreto)
-        env:
-          GS: ${{ secrets.GOOGLE_SERVICES_JSON }}
+      - name: Preparar el servidor
+        working-directory: .
         run: |
-          if [ -z "$GS" ]; then
-            echo "⚠️  GOOGLE_SERVICES_JSON no configurado — APK sin notificaciones push."
-            exit 0
-          fi
-          printf '%s' "$GS" > android/app/google-services.json
-          echo "✅ google-services.json escrito."
+          NODE_ENV=development pnpm install --frozen-lockfile
+          node run_all_migrations.js > /dev/null
+          pnpm --filter @workspace/api-server run build
 
-          # classpath del plugin en el build.gradle del proyecto (idempotente).
-          if ! grep -q "com.google.gms:google-services" android/build.gradle; then
-            perl -0pi -e "s/(classpath 'com\.android\.tools\.build:gradle[^']*')/\$1\n        classpath 'com.google.gms:google-services:4.4.2'/" android/build.gradle
-          fi
+      - name: Compilar la app apuntando a ese servidor
+        run: ./gradlew assembleDebug assembleDebugAndroidTest -PapiUrl=http://10.0.2.2:3000 --console=plain
 
-          # aplicar el plugin en el build.gradle de la app (idempotente).
-          if ! grep -q "com.google.gms.google-services" android/app/build.gradle; then
-            echo "apply plugin: 'com.google.gms.google-services'" >> android/app/build.gradle
-          fi
-          echo "✅ Plugin Google Services aplicado."
+      - name: Acelerar el emulador
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
 
-      - name: Build del APK (assembleDebug)
-        run: ./gradlew assembleDebug --no-daemon
-        working-directory: android
-
-      - name: Publicar el APK como artefacto
-        uses: actions/upload-artifact@v4
+      - name: Recorrido
+        uses: reactivecircus/android-emulator-runner@v2
         with:
-          name: radar-vecinal-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: ./android-app/e2e/recorrido.sh

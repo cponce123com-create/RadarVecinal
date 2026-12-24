@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_atajo_panico"
+        android:shortcutId="panico"
+        android:shortcutShortLabel="@string/atajo_panico">
+        <intent
+            android:action="pe.miradar.vecinal.PANICO"
+            android:targetClass="pe.miradar.vecinal.MainActivity"
+            android:targetPackage="pe.miradar.vecinal" />
+    </shortcut>
+</shortcuts>

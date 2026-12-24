@@ -1,0 +1,6 @@
+.gradle/
+.kotlin/
+build/
+local.properties
+# Datos de Firebase: se inyectan al compilar desde el secreto GOOGLE_SERVICES_JSON.
+app/google-services.json

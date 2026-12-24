@@ -98,6 +98,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun cancelPanic() = app.panic.cancel()
 
+    /** La acaba de mandar este teléfono: no hace falta advertirle a su dueño. */
+    fun isOwn(alert: PanicAlert): Boolean = app.panic.sentHere(alert.place)
+
     fun wakeServer() {
         viewModelScope.launch { quietly { app.api.wakeUp() } }
     }

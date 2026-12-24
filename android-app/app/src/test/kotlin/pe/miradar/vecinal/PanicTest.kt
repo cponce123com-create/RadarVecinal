@@ -6,6 +6,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import pe.miradar.vecinal.core.GeoPoint
+import pe.miradar.vecinal.core.formatDistance
 import pe.miradar.vecinal.data.Settings
 import pe.miradar.vecinal.push.PanicNotice
 import pe.miradar.vecinal.push.PanicZones
@@ -47,6 +48,14 @@ class PanicTest {
         val distance = notice()!!.distanceWithin(listOf(north(9000.0), north(300.0)))!!
         assertEquals(300.0, distance, 5.0)
         assertTrue(notice()!!.textFor(distance).startsWith("A 300 m"))
+    }
+
+    @Test
+    fun `escribe la distancia como la diria un vecino`() {
+        assertEquals("a pocos metros", formatDistance(3.0))
+        assertEquals("a 350 m", formatDistance(352.0))
+        assertEquals("a 1.0 km", formatDistance(998.0))
+        assertEquals("a 1.4 km", formatDistance(1_420.0))
     }
 
     @Test

@@ -31,10 +31,9 @@ data class GeoPoint(val latitude: Double, val longitude: Double) {
     }
 }
 
-/** "a 350 m", "a 1.4 km". */
-fun formatDistance(meters: Double): String =
-    if (meters < 1000) {
-        "a ${(meters / 10).roundToInt() * 10} m"
-    } else {
-        String.format(Locale.US, "a %.1f km", meters / 1000)
-    }
+/** "a pocos metros", "a 350 m", "a 1.4 km". */
+fun formatDistance(meters: Double): String = when {
+    meters < 50 -> "a pocos metros"
+    meters < 995 -> "a ${(meters / 10).roundToInt() * 10} m"
+    else -> String.format(Locale.US, "a %.1f km", meters / 1000)
+}

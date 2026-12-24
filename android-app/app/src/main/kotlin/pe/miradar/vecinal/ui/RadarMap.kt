@@ -67,6 +67,9 @@ fun RadarMap(
     val currentPinClick by rememberUpdatedState(onPinClick)
     val currentCenterChange by rememberUpdatedState(onCenterChange)
 
+    val features = remember(pins, here) { featuresOf(pins, here) }
+    val currentFeatures by rememberUpdatedState(features)
+
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     var style by remember { mutableStateOf<Style?>(null) }
     val view = remember {
@@ -117,7 +120,7 @@ fun RadarMap(
     LaunchedEffect(map, styleUrl) {
         style = null
         map?.setStyle(Style.Builder().fromUri(styleUrl)) { loaded ->
-            loaded.addPinLayers()
+            loaded.addPinLayers(currentFeatures)
             style = loaded
         }
     }
@@ -141,12 +144,11 @@ fun RadarMap(
         )
     }
 
-    LaunchedEffect(style, pins, here) {
-        val loaded = style?.takeIf { it.isFullyLoaded } ?: return@LaunchedEffect
-        val (urgent, normal) = pins.partition { it.urgent }
-        loaded.show(NORMAL, normal.map(MapPin::toFeature))
-        loaded.show(URGENT, urgent.map(MapPin::toFeature))
-        loaded.show(HERE, listOfNotNull(here).map { Feature.fromGeometry(it.toPoint()) })
+    LaunchedEffect(style, features) {
+        val loaded = style ?: return@LaunchedEffect
+        features.forEach { (source, collection) ->
+            loaded.getSourceAs<GeoJsonSource>(source)?.setGeoJson(collection)
+        }
     }
 
     AndroidView({ view }, modifier)
@@ -165,12 +167,21 @@ private fun MapPin.toFeature(): Feature = Feature.fromGeometry(place.toPoint()).
     addStringProperty("color", String.format("#%06X", color and 0xFFFFFF))
 }
 
-private fun Style.show(source: String, features: List<Feature>) {
-    getSourceAs<GeoJsonSource>(source)?.setGeoJson(FeatureCollection.fromFeatures(features))
+private fun featuresOf(pins: List<MapPin>, here: GeoPoint?): Map<String, FeatureCollection> {
+    val (urgent, normal) = pins.partition { it.urgent }
+    return mapOf(
+        HERE to listOfNotNull(here).map { Feature.fromGeometry(it.toPoint()) },
+        NORMAL to normal.map(MapPin::toFeature),
+        URGENT to urgent.map(MapPin::toFeature),
+    ).mapValues { (_, list) -> FeatureCollection.fromFeatures(list) }
 }
 
-private fun Style.addPinLayers() {
-    listOf(HERE, NORMAL, URGENT).forEach { addSource(GeoJsonSource(it)) }
+/**
+ * Las capas nacen ya con sus puntos: si se agregaban vacías y se llenaban
+ * enseguida, al volver al mapa no se dibujaba ninguno.
+ */
+private fun Style.addPinLayers(features: Map<String, FeatureCollection>) {
+    features.forEach { (source, collection) -> addSource(GeoJsonSource(source, collection)) }
     addLayer(
         CircleLayer("$HERE-halo", HERE).withProperties(
             circleRadius(20f), circleColor("#1F5FE0"), circleOpacity(0.18f),

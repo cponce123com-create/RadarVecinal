@@ -43,12 +43,17 @@ fun AppRule.fill(label: String, value: String) {
 }
 
 /** Guarda la pantalla para revisarla a ojo después. */
-fun AppRule.shoot(name: String, settleMs: Long = 1500) {
+fun AppRule.shoot(name: String, settleMs: Long = 1500): Bitmap {
     waitForIdle()
     Thread.sleep(settleMs)
     val instrumentation = InstrumentationRegistry.getInstrumentation()
-    val full = instrumentation.uiAutomation.takeScreenshot() ?: return
+    val full = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
     val small = Bitmap.createScaledBitmap(full, 480, 480 * full.height / full.width, true)
     val folder = File(instrumentation.targetContext.filesDir, "capturas").apply { mkdirs() }
     File(folder, "$name.jpg").outputStream().use { small.compress(Bitmap.CompressFormat.JPEG, 70, it) }
+    return small
 }
+
+/** Puntos del color dado entre la barra de arriba y los botones de abajo. */
+fun Bitmap.countOnMap(color: Int): Int =
+    (height / 5 until height * 7 / 10).sumOf { y -> (0 until width).count { x -> getPixel(x, y) == color } }

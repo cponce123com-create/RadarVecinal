@@ -79,6 +79,7 @@ class NeighborJourneyTest {
         app.tap("Llamar")
         app.shoot("12-llamar")
         app.tap("Mapa")
-        app.shoot("13-mapa-con-alerta", settleMs = 8_000)
+        val map = app.shoot("13-mapa-con-alerta", settleMs = 8_000)
+        check(map.countOnMap(0xFFD32029.toInt()) > 50) { "La alerta no se dibuja en el mapa" }
     }
 }

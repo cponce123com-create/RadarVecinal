@@ -89,7 +89,7 @@ fun MapScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             DistrictPill(settings.district?.name, neighborhood.loading)
-            neighborhood.nearestAlert()?.let { (alert, distance) ->
+            neighborhood.nearestAlert(viewModel::isOwn)?.let { (alert, distance) ->
                 AlertBanner(alert, distance) { target = CameraTarget(alert.place, 16.0) }
             }
             neighborhood.problem?.let { Notice(it, R.drawable.ic_wifi_off, isProblem = true) }
@@ -141,9 +141,9 @@ private fun Neighborhood.pins(): List<MapPin> =
             MapPin(mirror?.id ?: "alerta-${alert.id}", alert.place, 0xFFD32029, urgent = true)
         }
 
-private fun Neighborhood.nearestAlert(): Pair<PanicAlert, Double>? {
+private fun Neighborhood.nearestAlert(isOwn: (PanicAlert) -> Boolean): Pair<PanicAlert, Double>? {
     val me = here ?: return null
-    return alerts.map { it to me.distanceTo(it.place) }
+    return alerts.filterNot(isOwn).map { it to me.distanceTo(it.place) }
         .filter { (_, distance) -> distance <= NEARBY_M }
         .minByOrNull { (_, distance) -> distance }
 }
